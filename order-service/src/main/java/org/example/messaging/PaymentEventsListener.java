@@ -28,8 +28,7 @@ public class PaymentEventsListener {
         try {
             event = objectMapper.readValue(payload, PaymentEvent.class);
         } catch (JsonProcessingException e) {
-            log.error("Skipping malformed message: {}", payload, e);
-            return;
+            throw new PoisonMessageException("Malformed payment event", e);
         }
 
         try {
@@ -46,4 +45,3 @@ public class PaymentEventsListener {
         }
     }
 }
-

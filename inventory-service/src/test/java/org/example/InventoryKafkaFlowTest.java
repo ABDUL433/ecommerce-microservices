@@ -86,6 +86,21 @@ class InventoryKafkaFlowTest extends AbstractIntegrationTest {
         assertThat(inventoryOf(productId).getReservedQty()).isZero();
     }
 
+    @Test
+    void malformedMessage_goesToTheDeadLetterTopic_andProcessingContinues() throws Exception {
+        String key = UUID.randomUUID().toString();
+        kafkaTemplate.send("order-events", key, "this is not json").get(10, TimeUnit.SECONDS);
+
+        assertThat(awaitMessage("order-events.DLT", key)).isEqualTo("this is not json");
+
+        // the bad message does not block the listener: a normal order sent afterwards is still processed
+        UUID productId = newProduct(10);
+        UUID orderId = UUID.randomUUID();
+        send("order-events", orderId, orderCreatedJson(orderId, productId, 2));
+        await("reservation to be created",
+                () -> reservationRepository.findByOrderIdAndProductId(orderId, productId).isPresent());
+    }
+
     private void send(String topic, UUID orderId, String payload) throws Exception {
         kafkaTemplate.send(topic, orderId.toString(), payload).get(10, TimeUnit.SECONDS);
     }
@@ -97,8 +112,12 @@ class InventoryKafkaFlowTest extends AbstractIntegrationTest {
                 "occurredAt":"2026-01-01T00:00:00Z"}""".formatted(orderId, UUID.randomUUID(), productId, quantity);
     }
 
-    /** Reads the inventory-events topic until a message for this order shows up. */
     private static String awaitInventoryEvent(UUID orderId) {
+        return awaitMessage("inventory-events", orderId.toString());
+    }
+
+    /** Reads a topic until a message with this key shows up and returns its value. */
+    private static String awaitMessage(String topic, String key) {
         Properties props = new Properties();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers());
         props.put(ConsumerConfig.GROUP_ID_CONFIG, "test-" + UUID.randomUUID());
@@ -107,16 +126,16 @@ class InventoryKafkaFlowTest extends AbstractIntegrationTest {
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
 
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
-            consumer.subscribe(List.of("inventory-events"));
+            consumer.subscribe(List.of(topic));
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
             while (System.nanoTime() < deadline) {
                 for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(500))) {
-                    if (orderId.toString().equals(record.key())) {
+                    if (key.equals(record.key())) {
                         return record.value();
                     }
                 }
             }
         }
-        throw new AssertionError("No inventory event received for order " + orderId);
+        throw new AssertionError("No message with key " + key + " received on " + topic);
     }
 }

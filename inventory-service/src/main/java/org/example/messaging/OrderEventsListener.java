@@ -38,8 +38,8 @@ public class OrderEventsListener {
         try {
             event = objectMapper.readValue(payload, OrderCreatedEvent.class);
         } catch (JsonProcessingException e) {
-            log.error("Skipping malformed message: {}", payload, e);
-            return;
+            // retrying cannot fix a malformed message: it goes straight to the dead-letter topic
+            throw new PoisonMessageException("Malformed order event", e);
         }
         if (!OrderCreatedEvent.TYPE.equals(event.eventType())) {
             return; // not an event this service handles

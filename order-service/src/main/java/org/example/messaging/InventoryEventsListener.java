@@ -28,8 +28,7 @@ public class InventoryEventsListener {
         try {
             event = objectMapper.readValue(payload, InventoryEvent.class);
         } catch (JsonProcessingException e) {
-            log.error("Skipping malformed message: {}", payload, e);
-            return;
+            throw new PoisonMessageException("Malformed inventory event", e);
         }
 
         try {
